@@ -32,7 +32,7 @@ WATI_API_TOKEN = os.getenv(
 
 # WhatsApp Order Placed Template
 WATI_ORDER_PLACED_TEMPLATE_ID = "6b03fbe4f97aafdfa6258e51"
-WATI_ORDER_PLACED_TEMPLATE_NAME = "dharani_order_placed_en"
+WATI_ORDER_PLACED_TEMPLATE_NAME = "dharani_order_placed_en_v2_041220262324"
 
 # ==========================================
 # WATI DEBUG

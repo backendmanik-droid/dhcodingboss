@@ -90,6 +90,35 @@ def send_email_with_fallback(
         )
 
 
+def _build_otp_message_text(name, otp, channel="email"):
+    """Return formatted Dharani Herbbals account verification OTP message body."""
+    display_name = str(name or "").strip() or "Customer"
+    medium = "email" if channel == "email" else "message"
+    return (
+        f"Hello {display_name},\n\n"
+        f"Your One-Time Password (OTP) for secure login to your Dharani Herbbals account is:\n\n"
+        f"{otp}\n\n"
+        f"This code is valid for 5 minutes and can be used only once.\n\n"
+        f"Security Reminder: Never share your OTP with anyone. The Dharani Herbbals team will never ask you for this code.\n\n"
+        f"Didn't request this code? You can safely ignore this {medium} or contact us at support@dharaniherbbals.com.\n\n"
+        f"Regards,\n"
+        f"Team Dharani Herbbals\n"
+        f"support@dharaniherbbals.com\n"
+        f"www.dharaniherbbals.com"
+    )
+
+
+def build_otp_whatsapp_text(name, otp):
+    """Return body text for Dharani Herbbals account verification OTP WhatsApp messages."""
+    return _build_otp_message_text(name, otp, channel="whatsapp")
+
+
+def build_otp_email_payload(name, otp):
+    """Return subject and body for Dharani Herbbals account verification OTP emails."""
+    subject = "Dharani Herbbals | Account Verification"
+    return subject, _build_otp_message_text(name, otp, channel="email")
+
+
 import time
 
 def send_sms_otp(mobile, otp, purpose="registration"):
@@ -692,24 +721,12 @@ def register(request):
             )
 
             if email:
+                email_subject, email_message = build_otp_email_payload(pending_user.name, otp)
                 threading.Thread(
                     target=send_email_with_fallback,
                     kwargs={
-                        "subject": "Dharani Herbals - Account Verification OTP",
-                        "message": f"""
-Welcome to Dharani Herbals!
-
-Dear {pending_user.name},
-
-Your One-Time Password (OTP) for account verification is:
-
-{otp}
-
-This OTP is valid for 30 minutes.
-
-Regards,
-Dharani Herbals Team
-""",
+                        "subject": email_subject,
+                        "message": email_message,
                         "recipient": email
                     },
                     daemon=True
@@ -718,6 +735,12 @@ Dharani Herbals Team
             threading.Thread(
                 target=send_sms_background,
                 args=(pending_user.mobile, otp),
+                daemon=True
+            ).start()
+
+            threading.Thread(
+                target=send_otp_whatsapp_background,
+                args=(pending_user.mobile, pending_user.name, otp),
                 daemon=True
             ).start()
 
@@ -792,25 +815,13 @@ def user_login(request):
                 purpose="user_login"
             )
 
-            if user.email:
+            if user.email and not str(user.email).strip().lower().endswith("@guest.com"):
+                email_subject, email_message = build_otp_email_payload(user.name, otp)
                 threading.Thread(
                     target=send_email_with_fallback,
                     kwargs={
-                        "subject": "Dharani Herbals - Login OTP",
-                        "message": f"""
-Welcome to Dharani Herbals!
-
-Dear {user.name},
-
-Your One-Time Password (OTP) for login is:
-
-{otp}
-
-This OTP is valid for 30 minutes.
-
-Regards,
-Dharani Herbals Team
-""",
+                        "subject": email_subject,
+                        "message": email_message,
                         "recipient": user.email
                     },
                     daemon=True
@@ -819,6 +830,12 @@ Dharani Herbals Team
             threading.Thread(
                 target=send_sms_background,
                 args=(user.mobile, otp, "user_login"),
+                daemon=True
+            ).start()
+
+            threading.Thread(
+                target=send_otp_whatsapp_background,
+                args=(user.mobile, user.name, otp),
                 daemon=True
             ).start()
 
@@ -893,24 +910,12 @@ Dharani Herbals Team
 
             # Send email in background only if actual email was provided
             if email:
+                email_subject, email_message = build_otp_email_payload(name, otp)
                 threading.Thread(
                     target=send_email_with_fallback,
                     kwargs={
-                        "subject": "Dharani Herbals - Account Verification OTP",
-                        "message": f"""
-Welcome to Dharani Herbals!
-
-Dear {name},
-
-Your One-Time Password (OTP) for account verification is:
-
-{otp}
-
-This OTP is valid for 30 minutes.
-
-Regards,
-Dharani Herbals Team
-""",
+                        "subject": email_subject,
+                        "message": email_message,
                         "recipient": email
                     },
                     daemon=True
@@ -920,6 +925,13 @@ Dharani Herbals Team
             threading.Thread(
                 target=send_sms_background,
                 args=(mobile, otp, "user_login"),
+                daemon=True
+            ).start()
+
+            # Send WhatsApp OTP
+            threading.Thread(
+                target=send_otp_whatsapp_background,
+                args=(mobile, name, otp),
                 daemon=True
             ).start()
 
@@ -949,31 +961,36 @@ import requests
 from django.conf import settings
 
 
+def _format_whatsapp_number(mobile):
+    """Normalize an Indian mobile number to WATI's 91XXXXXXXXXX format."""
+    cleaned = str(mobile or "").strip()
+    if cleaned.startswith("+91"):
+        return cleaned[1:]
+    if cleaned.startswith("91") and len(cleaned) == 12:
+        return cleaned
+    if len(cleaned) == 10:
+        return "91" + cleaned
+    raise ValueError(f"Invalid mobile number: {cleaned}")
+
+
+def _get_wati_token():
+    """Return configured WATI bearer token with fallback to WATI_TOKEN."""
+    return getattr(settings, "WATI_API_TOKEN", None) or getattr(settings, "WATI_TOKEN", None)
+
+
 def save_customer_to_wati(customer):
 
     mobile = str(customer.mobile).strip()
-
-    if mobile.startswith("+91"):
-        whatsapp_number = mobile[1:]
-
-    elif mobile.startswith("91") and len(mobile) == 12:
-        whatsapp_number = mobile
-
-    elif len(mobile) == 10:
-        whatsapp_number = "91" + mobile
-
-    else:
-        raise ValueError(
-            f"Invalid mobile number: {mobile}"
-        )
+    whatsapp_number = _format_whatsapp_number(mobile)
+    token = _get_wati_token()
 
     url = (
-        f"{settings.WATI_BASE_URL}"
+        f"{settings.WATI_BASE_URL.rstrip('/')}"
         f"/api/v1/addContact/{whatsapp_number}"
     )
 
     headers = {
-        "Authorization": f"Bearer {settings.WATI_API_TOKEN}",
+        "Authorization": f"Bearer {token}",
         "Content-Type": "application/json",
     }
 
@@ -997,15 +1014,6 @@ def save_customer_to_wati(customer):
     print("RESPONSE:", response.text)
 
     return response
-import requests
-from django.conf import settings
-
-import requests
-from django.conf import settings
-
-
-import requests
-from django.conf import settings
 
 
 # ==========================================
@@ -1015,54 +1023,22 @@ from django.conf import settings
 def send_login_whatsapp(customer):
 
     mobile = str(customer.mobile).strip()
-
-    # ------------------------------------------
-    # Convert Indian number
-    # ------------------------------------------
-
-    if mobile.startswith("+91"):
-        whatsapp_number = mobile[1:]
-
-    elif mobile.startswith("91") and len(mobile) == 12:
-        whatsapp_number = mobile
-
-    elif len(mobile) == 10:
-        whatsapp_number = "91" + mobile
-
-    else:
-        raise ValueError(
-            f"Invalid mobile number: {mobile}"
-        )
-
-    # ------------------------------------------
-    # WATI URL
-    # ------------------------------------------
+    whatsapp_number = _format_whatsapp_number(mobile)
+    token = _get_wati_token()
 
     url = (
-        f"{settings.WATI_BASE_URL}"
+        f"{settings.WATI_BASE_URL.rstrip('/')}"
         f"/api/v1/sendTemplateMessage"
     )
 
-    # ------------------------------------------
-    # Headers
-    # ------------------------------------------
-
     headers = {
-        "Authorization": f"Bearer {settings.WATI_API_TOKEN}",
+        "Authorization": f"Bearer {token}",
         "Content-Type": "application/json",
     }
-
-    # ------------------------------------------
-    # Recipient
-    # ------------------------------------------
 
     params = {
         "whatsappNumber": whatsapp_number
     }
-
-    # ------------------------------------------
-    # APPROVED TEMPLATE
-    # ------------------------------------------
 
     payload = {
         "template_name": "dharani_login_success77",
@@ -1075,10 +1051,6 @@ def send_login_whatsapp(customer):
         ]
     }
 
-    # ------------------------------------------
-    # DEBUG
-    # ------------------------------------------
-
     print("")
     print("========================================")
     print("WATI LOGIN REQUEST")
@@ -1089,12 +1061,8 @@ def send_login_whatsapp(customer):
     print("WHATSAPP NUMBER:", whatsapp_number)
     print("TEMPLATE:", payload["template_name"])
     print("PAYLOAD:", payload)
-    print("TOKEN EXISTS:", bool(settings.WATI_API_TOKEN))
+    print("TOKEN EXISTS:", bool(token))
     print("========================================")
-
-    # ------------------------------------------
-    # SEND REQUEST
-    # ------------------------------------------
 
     try:
 
@@ -1105,10 +1073,6 @@ def send_login_whatsapp(customer):
             json=payload,
             timeout=15
         )
-
-        # ------------------------------------------
-        # RESPONSE
-        # ------------------------------------------
 
         print("========== WATI LOGIN RESPONSE ==========")
         print("REQUEST URL:", response.request.url)
@@ -1125,6 +1089,75 @@ def send_login_whatsapp(customer):
         print("======================================")
 
         return None
+
+
+def send_otp_whatsapp(mobile, name, otp):
+    """Send account verification OTP via WATI (approved template if set, else 24h session message)."""
+    token = _get_wati_token()
+    if not token:
+        print("WATI OTP ERROR: WATI token is not configured")
+        return None
+
+    try:
+        whatsapp_number = _format_whatsapp_number(mobile)
+    except ValueError as e:
+        print("WATI OTP ERROR:", str(e))
+        return None
+
+    base_url = settings.WATI_BASE_URL.rstrip("/")
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Content-Type": "application/json",
+    }
+    template_name = (getattr(settings, "WATI_OTP_TEMPLATE_NAME", "") or "").strip()
+
+    try:
+        if template_name:
+            display_name = str(name or "").strip() or "Customer"
+            url = f"{base_url}/api/v1/sendTemplateMessage"
+            payload = {
+                "template_name": template_name,
+                "broadcast_name": "account_verification_otp",
+                "parameters": [
+                    {"name": "1", "value": display_name},
+                    {"name": "2", "value": str(otp).strip()},
+                ],
+            }
+            response = requests.post(
+                url,
+                params={"whatsappNumber": whatsapp_number},
+                headers=headers,
+                json=payload,
+                timeout=15,
+            )
+        else:
+            url = f"{base_url}/api/v1/sendSessionMessage/{whatsapp_number}"
+            message_text = build_otp_whatsapp_text(name, otp)
+            response = requests.post(
+                url,
+                params={"messageText": message_text},
+                headers=headers,
+                timeout=15,
+            )
+
+        print("========== WATI OTP RESPONSE ==========")
+        print("WATI NUMBER:", whatsapp_number)
+        print("MODE:", f"template:{template_name}" if template_name else "session_message")
+        print("STATUS:", response.status_code)
+        print("RESPONSE:", response.text)
+        print("=======================================")
+        return response
+    except requests.RequestException as e:
+        print("WATI OTP ERROR:", str(e))
+        return None
+
+
+def send_otp_whatsapp_background(mobile, name, otp):
+    """Background-safe wrapper for sending WhatsApp OTP."""
+    try:
+        send_otp_whatsapp(mobile, name, otp)
+    except Exception as e:
+        print("WATI OTP BACKGROUND ERROR:", str(e))
 
 # =====================================================
 # WATI INTEGRATION HELPERS
@@ -2433,23 +2466,19 @@ def store_login(request):
                 daemon=True
             ).start()
 
-            if user.email:
+            threading.Thread(
+                target=send_otp_whatsapp_background,
+                args=(user.mobile, user.name, otp),
+                daemon=True
+            ).start()
+
+            if user.email and not str(user.email).strip().lower().endswith("@guest.com"):
+                email_subject, email_message = build_otp_email_payload(user.name, otp)
                 threading.Thread(
                     target=send_email_with_fallback,
                     kwargs={
-                        "subject": "Dharani Herbals - Login OTP",
-                        "message": f"""
-Dear {user.name},
-
-Your OTP is:
-
-{otp}
-
-This OTP is valid for 30 minutes.
-
-Regards,
-Dharani Herbals
-""",
+                        "subject": email_subject,
+                        "message": email_message,
                         "recipient": user.email
                     },
                     daemon=True
@@ -3791,7 +3820,7 @@ def send_order_whatsapp(customer, order):
         "Accept": "application/json",
     }
 
-    template_name = getattr(settings, "WATI_ORDER_PLACED_TEMPLATE_NAME", "dharani_order_placed_en")
+    template_name = getattr(settings, "WATI_ORDER_PLACED_TEMPLATE_NAME", "dharani_order_placed_en_v2_041220262324")
 
     payload = {
         "template_name": template_name,

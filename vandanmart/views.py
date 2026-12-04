@@ -3779,7 +3779,7 @@ def send_order_whatsapp(customer, order):
         "Accept": "application/json",
     }
 
-    template_name = getattr(settings, "WATI_ORDER_PLACED_TEMPLATE_NAME", "dharani_order_placed_en")
+    template_name = getattr(settings, "WATI_ORDER_PLACED_TEMPLATE_NAME", "dharani_order_placed_en_v2_041220262324")
 
     payload = {
         "template_name": template_name,
