@@ -376,19 +376,19 @@ DEFAULT_FROM_EMAIL = "info.codingboss@gmail.com"
 
 EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
 
-EMAIL_HOST = "smtp.gmail.com"
+EMAIL_HOST = "smtp.zoho.com"
 EMAIL_PORT = 587
 
 EMAIL_USE_TLS = True
 EMAIL_USE_SSL = False
 
 # Primary Mail
-EMAIL_HOST_USER = "dharaniherbal783@gmail.com"
-EMAIL_HOST_PASSWORD = "xydo jvki akto orqt"
+EMAIL_HOST_USER = "info@dharaniherbbals.in"
+EMAIL_HOST_PASSWORD = "bTkQkWMptT0k"
 
 # Secondary Mail
-EMAIL_HOST_USER_2 = "admindharaniherbal@gmail.com"
-EMAIL_HOST_PASSWORD_2 = "ejnw lvfy tbab ccom"
+EMAIL_HOST_USER_2 = "info@dharaniherbbals.in"
+EMAIL_HOST_PASSWORD_2 = "bTkQkWMptT0k"
 
 # Default sender
 DEFAULT_FROM_EMAIL = EMAIL_HOST_USER
