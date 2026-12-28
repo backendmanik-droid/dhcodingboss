@@ -27,6 +27,7 @@ from .paytm import generate_signature
 import uuid
 from rest_framework import status
 from paytmchecksum import PaytmChecksum
+from django.utils.html import escape
 
 # ==========================
 # Paytm SDK Imports
@@ -47,6 +48,7 @@ from paytmpg import (
 )
 
 
+
 def send_email_with_fallback(
     subject,
     message,
@@ -54,6 +56,7 @@ def send_email_with_fallback(
     recipient=None,
     recipient_list=None,
     fail_silently=False,
+    html_message=None,
 ):
     if recipient is None and recipient_list:
         recipient = recipient_list[0] if isinstance(recipient_list, list) else recipient_list
@@ -70,9 +73,12 @@ def send_email_with_fallback(
             message=message,
             from_email=from_email,
             recipient_list=[recipient],
+            html_message=html_message,
             fail_silently=fail_silently,
         )
-    except Exception:
+
+    except Exception as e:
+        print("PRIMARY EMAIL FAILED:", str(e))
         connection = get_connection(
             host=settings.EMAIL_HOST,
             port=settings.EMAIL_PORT,
@@ -80,14 +86,17 @@ def send_email_with_fallback(
             password=settings.EMAIL_HOST_PASSWORD_2,
             use_tls=True,
         )
+
         send_mail(
             subject=subject,
             message=message,
             from_email=settings.EMAIL_HOST_USER_2,
             recipient_list=[recipient],
             connection=connection,
+            html_message=html_message,
             fail_silently=fail_silently,
         )
+
 
 
 def _build_otp_message_text(name, otp, channel="email"):
@@ -113,10 +122,96 @@ def build_otp_whatsapp_text(name, otp):
     return _build_otp_message_text(name, otp, channel="whatsapp")
 
 
+
 def build_otp_email_payload(name, otp):
-    """Return subject and body for Dharani Herbbals account verification OTP emails."""
-    subject = "Dharani Herbbals | Account Verification"
-    return subject, _build_otp_message_text(name, otp, channel="email")
+    """Build OTP email with plain-text and HTML versions."""
+
+    display_name = str(name or "").strip() or "Customer"
+    safe_name = escape(display_name)
+    safe_otp = escape(str(otp))
+
+    subject = "Your Dharani Herbals verification code"
+
+    # Plain-text version
+    text_message = f"""
+Hi {display_name},
+
+Your verification code for Dharani Herbals is:
+
+{otp}
+
+This code is valid for 5 minutes. Don't share it with anyone,
+including our team.
+
+If you didn't request this code, you can safely ignore this email.
+
+Regards,
+Dharani Herbals Team
+"""
+
+    # HTML version
+    html_message = f"""
+    <!DOCTYPE html>
+    <html>
+    <body style="margin:0; padding:30px 15px;
+                 background-color:#ffffff;
+                 font-family:Arial,Helvetica,sans-serif;
+                 color:#333333;">
+
+        <div style="max-width:520px; margin:auto;
+                    padding:30px; border:1px solid #eeeeee;
+                    border-radius:8px;">
+
+            <h2 style="color:#245c36; font-size:23px;">
+                Dharani Herbals
+            </h2>
+
+            <p style="font-size:16px;">
+                Hi {safe_name},
+            </p>
+
+            <p style="font-size:16px; line-height:1.6;">
+                Your verification code for Dharani Herbals is:
+            </p>
+
+            <div style="background:#f7f9f7;
+                        padding:25px;
+                        margin:25px 0;
+                        text-align:center;
+                        border-radius:8px;">
+
+                <span style="font-size:36px;
+                             font-weight:bold;
+                             letter-spacing:8px;
+                             color:#245c36;">
+                    {safe_otp}
+                </span>
+
+            </div>
+
+            <p style="font-size:15px; line-height:1.6;">
+                This code is valid for
+                <strong>5 minutes</strong>.
+                Don't share it with anyone, including our team.
+            </p>
+
+            <p style="font-size:14px; line-height:1.6;">
+                If you didn't request this code,
+                you can safely ignore this email.
+            </p>
+
+            <p style="font-size:15px; margin-top:30px;">
+                Regards,<br>
+                <strong>Dharani Herbals Team</strong>
+            </p>
+
+        </div>
+
+    </body>
+    </html>
+    """
+
+    return subject, text_message, html_message
 
 
 import time
@@ -129,17 +224,17 @@ def send_sms_otp(mobile, otp, purpose="registration"):
         mobile = str(mobile).strip()
 
         if purpose == "user_login":
-            template_id = "1777179128828939213"
+            template_id = "1777179802514385531"
             message = (
-                f"<#> {otp} is your OTP to securely log in to your Dharani Herbals account. "
-                f"This OTP is valid for 5 minutes. Do not share it with anyone.\n"
-                f"@dharaniherbbals.in # {otp}"
+                f"{otp} is your One-Time Password (OTP) to securely access your Dharani Herbals account. "
+                f"This code is valid for 5 minutes. For your security, never share this OTP with anyone.\n"
+                f"@dharaniherbbals.in #{otp}"
             )
         else:
             template_id = getattr(settings, "SMS_TEMPLATE_ID", "")
             message = (
                 f"OTP for Login/Transaction on Dharani Herbbals is {otp} "
-                f"and valid for 30 minutes. "
+                f"and valid for 5 minutes. "
                 f"Do not share this OTP with anyone for security reasons."
             )
 
@@ -712,7 +807,7 @@ def register(request):
                 role=role
             )
             
-            expires_at = timezone.now() + timedelta(minutes=30)
+            expires_at = timezone.now() + timedelta(minutes=5)
             OTPVerification.objects.filter(mobile=mobile).delete()
             OTPVerification.objects.create(
                 mobile=mobile,
@@ -721,13 +816,14 @@ def register(request):
             )
 
             if email:
-                email_subject, email_message = build_otp_email_payload(pending_user.name, otp)
+                email_subject, email_message, email_html = build_otp_email_payload(pending_user.name, otp)
                 threading.Thread(
                     target=send_email_with_fallback,
                     kwargs={
                         "subject": email_subject,
                         "message": email_message,
-                        "recipient": email
+                        "recipient": email,
+                        "html_message": email_html
                     },
                     daemon=True
                 ).start()
@@ -748,7 +844,6 @@ def register(request):
                 "success": True,
                 "message": "OTP sent successfully",
                 "mobile": pending_user.mobile,
-                "otp": otp
             })
 
         except Exception as e:
@@ -816,13 +911,14 @@ def user_login(request):
             )
 
             if user.email and not str(user.email).strip().lower().endswith("@guest.com"):
-                email_subject, email_message = build_otp_email_payload(user.name, otp)
+                email_subject, email_message, email_html = build_otp_email_payload(user.name, otp)
                 threading.Thread(
                     target=send_email_with_fallback,
                     kwargs={
                         "subject": email_subject,
                         "message": email_message,
-                        "recipient": user.email
+                        "recipient": user.email,
+                        "html_message": email_html
                     },
                     daemon=True
                 ).start()
@@ -844,8 +940,7 @@ def user_login(request):
                 "is_new_user": False,
                 "message": "OTP sent successfully",
                 "user_id": user.id,
-                "mobile": user.mobile,
-                "otp": otp
+                "mobile": user.mobile
             })
 
         # =====================================================
@@ -900,7 +995,7 @@ def user_login(request):
             # SAVE OTP
             # =================================================
 
-            expires_at = timezone.now() + timedelta(minutes=30)
+            expires_at = timezone.now() + timedelta(minutes=5)
 
             OTPVerification.objects.create(
                 mobile=mobile,
@@ -910,13 +1005,14 @@ def user_login(request):
 
             # Send email in background only if actual email was provided
             if email:
-                email_subject, email_message = build_otp_email_payload(name, otp)
+                email_subject, email_message, email_html = build_otp_email_payload(name, otp)
                 threading.Thread(
                     target=send_email_with_fallback,
                     kwargs={
                         "subject": email_subject,
                         "message": email_message,
-                        "recipient": email
+                        "recipient": email,
+                        "html_message": email_html
                     },
                     daemon=True
                 ).start()
@@ -939,8 +1035,7 @@ def user_login(request):
                 "success": True,
                 "is_new_user": True,
                 "message": "OTP sent successfully",
-                "mobile": mobile,
-                "otp": otp
+                "mobile": mobile
             })
 
     except Exception as e:
@@ -1222,7 +1317,7 @@ def verify_user_login_otp(request):
             # CHECK OTP EXPIRY
             # =================================================
 
-            if timezone.now() > otp_obj.created_at + timedelta(minutes=30):
+            if timezone.now() > otp_obj.created_at + timedelta(minutes=5):
 
                 otp_obj.delete()
 
@@ -2473,13 +2568,14 @@ def store_login(request):
             ).start()
 
             if user.email and not str(user.email).strip().lower().endswith("@guest.com"):
-                email_subject, email_message = build_otp_email_payload(user.name, otp)
+                email_subject, email_message, email_html = build_otp_email_payload(user.name, otp)
                 threading.Thread(
                     target=send_email_with_fallback,
                     kwargs={
                         "subject": email_subject,
                         "message": email_message,
-                        "recipient": user.email
+                        "recipient": user.email,
+                        "html_message": email_html
                     },
                     daemon=True
                 ).start()
@@ -11978,6 +12074,16 @@ def paytm_refund(request):
 
         paytm_order_id = data.get("paytm_order_id")
         refund_amount_raw = data.get("refund_amount")
+        order_id = data.get("order_id")
+
+        # Bridge: allow existing frontend (which posts {"order_id": ...} to
+        # /herbal/paytm/refund/) to cancel/refund PayGlocal orders cleanly.
+        if not paytm_order_id and order_id is not None:
+            if Payment.objects.filter(
+                order_id=order_id,
+                payment_gateway="payglocal",
+            ).exists():
+                return payglocal_refund(request)
 
         if not paytm_order_id:
             return JsonResponse({
@@ -12573,11 +12679,11 @@ def send_sms_otp(mobile, otp, purpose="registration"):
         # =================================================
 
         if purpose == "user_login":
-            template_id = "1777179128828939213"
+            template_id = "1777179802514385531"
             message = (
-                f"<#> {otp} is your OTP to securely log in to your Dharani Herbals account. "
-                f"This OTP is valid for 5 minutes. Do not share it with anyone.\n"
-                f"@dharaniherbbals.in # {otp}"
+                f"{otp} is your One-Time Password (OTP) to securely access your Dharani Herbals account. "
+                f"This code is valid for 5 minutes. For your security, never share this OTP with anyone.\n"
+                f"@dharaniherbbals.in #{otp}"
             )
         else:
             template_id = settings.SMS_TEMPLATE_ID
@@ -12606,25 +12712,50 @@ def send_sms_otp(mobile, otp, purpose="registration"):
             f"&template_id={template_id}"
         )
 
+        # SMS API LOGGING
+        print("========== SMS API REQUEST ==========")
+        print("MOBILE:", mobile)
+        print("PURPOSE:", purpose)
+        print("TEMPLATE ID:", template_id)
+        print("Calling SMS gateway...")
+
+        response = requests.get(url, timeout=30)
+
+        print("========== SMS API RESPONSE ==========")
+        print("HTTP STATUS:", response.status_code)
+        print("RESPONSE:", response.text)
+        print("======================================")
+
+        return response
+
+    except requests.exceptions.RequestException as e:
+        print("SMS REQUEST ERROR:", str(e))
+        return None
+
+    except Exception as e:
+        print("SMS ERROR:", str(e))
+        return None
+
+
         # =================================================
         # CALL SMS API
         # =================================================
 
-        response = requests.get(
-            url,
-            timeout=30
-        )
+    #   response = requests.get(
+         #   url,
+        #    timeout=30
+       # )
 
-        if 200 <= response.status_code < 300:
-            return response
+      #  if 200 <= response.status_code < 300:
+     #       return response
 
-        return None
+    #    return None
 
-    except requests.exceptions.RequestException:
-        return None
+   # except requests.exceptions.RequestException:
+  #      return None
 
-    except Exception:
-        return None
+ #   except Exception:
+#        return None 
 
 
 # =========================================================
@@ -12750,19 +12881,19 @@ def generate_otp(request):
             )
         )
 
-        print(
-            "GENERATED OTP:",
-            otp
-        )
+    #    print(
+    #        "GENERATED OTP:",
+    #        otp
+    #    )
 
         # =================================================
-        # OTP VALID FOR 30 MINUTES
+        # OTP VALID FOR 5 MINUTES
         # =================================================
 
         expires_at = (
             timezone.now()
             + timedelta(
-                minutes=30
+                minutes=5
             )
         )
 
@@ -12926,10 +13057,10 @@ def resend_otp(request):
             )
         )
 
-        print(
-            "NEW RESEND OTP:",
-            otp
-        )
+    #    print(
+     #       "NEW RESEND OTP:",
+      #      otp
+       # )
 
         # =================================================
         # NEW EXPIRY
@@ -12938,7 +13069,7 @@ def resend_otp(request):
         expires_at = (
             timezone.now()
             + timedelta(
-                minutes=30
+                minutes=5
             )
         )
 
@@ -12989,10 +13120,8 @@ def resend_otp(request):
 
             "success": True,
 
-            "message":
-                "OTP resent successfully",
-             "otp": otp
-
+            "message": "OTP resent successfully"
+        
         }, status=200)
 
     except Exception as e:
@@ -13103,10 +13232,10 @@ def verify_otp(request):
             mobile
         )
 
-        print(
-            "ENTERED OTP:",
-            entered_otp
-        )
+    #    print(
+    #        "ENTERED OTP:",
+    #        entered_otp
+    #    )
 
         # =================================================
         # VERIFY OTP (REGISTRATION OR LOGIN)
@@ -13184,7 +13313,7 @@ def verify_otp(request):
 
         elif email_otp_record and entered_otp == email_otp_record.otp:
             # Match Login OTP
-            if timezone.now() > email_otp_record.created_at + timedelta(minutes=30):
+            if timezone.now() > email_otp_record.created_at + timedelta(minutes=5):
                 return JsonResponse({"success": False, "message": "OTP has expired"}, status=400)
             
             email_otp_record.is_verified = True
@@ -15496,6 +15625,312 @@ def payglocal_status(request):
                     type(e).__name__,
                 "error":
                     str(e),
+            },
+            status=500,
+        )
+
+
+# ============================================================
+# PAYGLOCAL REFUND / ORDER CANCEL (NO DB MIGRATION REQUIRED)
+# ============================================================
+
+@csrf_exempt
+def payglocal_refund(request):
+
+    if request.method != "POST":
+        return JsonResponse(
+            {"success": False, "message": "POST method required"},
+            status=405,
+        )
+
+    try:
+        try:
+            data = json.loads(request.body.decode("utf-8")) if request.body else {}
+        except json.JSONDecodeError:
+            return JsonResponse(
+                {"success": False, "message": "Invalid JSON request"},
+                status=400,
+            )
+
+        order_id = data.get("order_id")
+        merchant_txn_id = data.get("merchant_txn_id") or data.get("gateway_order_id")
+        gid_input = data.get("gid") or data.get("gateway_transaction_id")
+        refund_amount_raw = data.get("refund_amount")
+        cancel_reason = str(data.get("cancel_reason") or "").strip()
+
+        if not order_id and not merchant_txn_id and not gid_input:
+            return JsonResponse(
+                {
+                    "success": False,
+                    "message": "order_id, merchant_txn_id, or gid is required",
+                },
+                status=400,
+            )
+
+        # Locate PayGlocal payment (prefer latest successful one for order_id)
+        payment = None
+        if order_id is not None:
+            qs = Payment.objects.filter(
+                order_id=order_id,
+                payment_gateway="payglocal",
+            ).order_by("-created_at", "-id")
+            payment = qs.filter(status="success").first() or qs.first()
+        elif gid_input:
+            payment = Payment.objects.filter(
+                gateway_transaction_id=gid_input,
+                payment_gateway="payglocal",
+            ).order_by("-created_at", "-id").first()
+        elif merchant_txn_id:
+            payment = Payment.objects.filter(
+                gateway_order_id=merchant_txn_id,
+                payment_gateway="payglocal",
+            ).order_by("-created_at", "-id").first()
+
+        if not payment:
+            return JsonResponse(
+                {"success": False, "message": "PayGlocal payment record not found"},
+                status=404,
+            )
+
+        order = payment.order
+
+        if order and order.status in ("cancelled", "delivered", "received", "returned"):
+            return JsonResponse(
+                {
+                    "success": False,
+                    "message": f"Order cannot be cancelled in '{order.status}' status",
+                    "order_status": order.status,
+                    "payment_status": payment.status,
+                },
+                status=400,
+            )
+
+        if payment.status != "success":
+            return JsonResponse(
+                {
+                    "success": False,
+                    "message": "Only successful payments can be refunded",
+                    "payment_status": payment.status,
+                },
+                status=400,
+            )
+
+        gid = payment.gateway_transaction_id
+        if not gid:
+            return JsonResponse(
+                {
+                    "success": False,
+                    "message": "PayGlocal transaction ID (GID) not found for this payment",
+                },
+                status=400,
+            )
+
+        # Calculate already-refunded amount from gateway_response (no schema change)
+        existing_meta = (
+            payment.gateway_response
+            if isinstance(payment.gateway_response, dict)
+            else {"original_response": payment.gateway_response}
+        )
+        prior_refunds = existing_meta.get("refunds")
+        if not isinstance(prior_refunds, list):
+            prior_refunds = []
+
+        already_refunded = Decimal("0.00")
+        for r in prior_refunds:
+            if isinstance(r, dict) and r.get("amount") is not None:
+                try:
+                    already_refunded += Decimal(str(r["amount"]))
+                except (InvalidOperation, ValueError):
+                    pass
+
+        remaining_amount = (payment.amount - already_refunded).quantize(Decimal("0.01"))
+        if remaining_amount <= Decimal("0.00"):
+            return JsonResponse(
+                {
+                    "success": False,
+                    "message": "Payment has already been fully refunded",
+                    "payment_status": payment.status,
+                },
+                status=400,
+            )
+
+        if refund_amount_raw is None or str(refund_amount_raw).strip() == "":
+            refund_amount = remaining_amount
+        else:
+            try:
+                refund_amount = Decimal(str(refund_amount_raw)).quantize(Decimal("0.01"))
+            except (InvalidOperation, ValueError):
+                return JsonResponse(
+                    {"success": False, "message": "Invalid refund_amount"},
+                    status=400,
+                )
+
+        if refund_amount <= Decimal("0.00"):
+            return JsonResponse(
+                {"success": False, "message": "Refund amount must be greater than zero"},
+                status=400,
+            )
+
+        if refund_amount > remaining_amount:
+            return JsonResponse(
+                {
+                    "success": False,
+                    "message": f"Refund amount exceeds remaining refundable amount ({remaining_amount})",
+                },
+                status=400,
+            )
+
+        is_full_refund = (refund_amount == payment.amount and already_refunded == Decimal("0.00"))
+        refund_type = "F" if is_full_refund else "P"
+        refund_txn_id = f"REFUND_{payment.id}_{uuid.uuid4().hex[:8].upper()}"
+
+        from .payglocal import refund_payglocal_payment, get_payglocal_response
+
+        print("========== PAYGLOCAL REFUND REQUEST ==========")
+        print("ORDER ID:", order.id if order else None)
+        print("PAYMENT ID:", payment.id)
+        print("REFUND TXN ID:", refund_txn_id)
+        print("REFUND TYPE:", refund_type)
+        print("REFUND AMOUNT:", format(refund_amount, ".2f"))
+
+        response = refund_payglocal_payment(
+            gid=gid,
+            merchant_txn_id=refund_txn_id,
+            amount=format(refund_amount, ".2f"),
+            refund_type=refund_type,
+            merchant_unique_id=str(order.id if order else payment.id),
+        )
+        response_data = get_payglocal_response(response)
+
+        print("========== PAYGLOCAL REFUND RESPONSE ==========")
+        print("HTTP STATUS:", response.status_code)
+        print("RESPONSE:", response_data)
+        print("===============================================")
+
+        gateway_status = (
+            response_data.get("status")
+            or response_data.get("Status")
+            or (response_data.get("data") or {}).get("status")
+            or ""
+        )
+        gateway_status_upper = str(gateway_status).strip().upper()
+
+        accepted_statuses = {
+            "SENT_FOR_REFUND",
+            "REFUND_INITIATED",
+            "REFUNDED",
+            "SENT_FOR_REVERSAL",
+            "SUCCESS",
+            "ACCEPTED",
+        }
+        is_accepted = (
+            response.status_code in (200, 201)
+            and gateway_status_upper in accepted_statuses
+        )
+
+        if not is_accepted:
+            return JsonResponse(
+                {
+                    "success": False,
+                    "message": response_data.get("message") or "PayGlocal refund failed",
+                    "gateway_status": gateway_status_upper or None,
+                    "gateway_response": response_data,
+                    "refund_txn_id": refund_txn_id,
+                },
+                status=400 if 400 <= response.status_code < 500 else 502,
+            )
+
+        # Persist refund metadata inside existing JSONField (zero migrations)
+        refund_record = {
+            "refund_txn_id": refund_txn_id,
+            "refund_gid": (response_data.get("data") or {}).get("gid") or response_data.get("gid"),
+            "refund_type": refund_type,
+            "amount": format(refund_amount, ".2f"),
+            "gateway_status": gateway_status_upper,
+            "timestamp": timezone.now().isoformat(),
+            "response": response_data,
+        }
+        prior_refunds.append(refund_record)
+        existing_meta["refunds"] = prior_refunds
+        existing_meta["last_refund"] = refund_record
+        payment.gateway_response = existing_meta
+
+        total_refunded = already_refunded + refund_amount
+        is_now_fully_refunded = total_refunded >= payment.amount
+        if is_now_fully_refunded:
+            payment.status = "refunded"
+        payment.save()
+
+        # Cancel order on full refund (or explicit cancel_order=True)
+        should_cancel_order = is_now_fully_refunded or bool(data.get("cancel_order"))
+        if order and should_cancel_order:
+            order.status = "cancelled"
+            if cancel_reason:
+                order.cancel_reason = cancel_reason
+            order.save()
+
+            note_parts = [f"PayGlocal refund initiated ({refund_txn_id}, amount: {format(refund_amount, '.2f')})"]
+            if cancel_reason:
+                note_parts.append(f"Reason: {cancel_reason}")
+            OrderTracking.objects.create(
+                order=order,
+                status="cancelled",
+                note=" | ".join(note_parts),
+            )
+
+            try:
+                reason_text = cancel_reason or "Customer requested cancellation"
+                message = (
+                    f"வணக்கம் {order.customer.name},\n\n"
+                    f"ஆர்டர் எண்: #{order.id}\n"
+                    f"உங்கள் ஆர்டர் ரத்து செய்யப்பட்டது. காரணம்: {reason_text}\n"
+                    f"திருப்பிச் செலுத்தும் தொகை (Refund): ₹{format(refund_amount, '.2f')}\n"
+                    f"Refund Ref: {refund_txn_id}\n\n"
+                    f"நன்றி,\n"
+                    f"தாரணி ஹெர்பல்ஸ்"
+                )
+                create_and_send_notification(
+                    order.customer,
+                    "email",
+                    f"ஆர்டர் #{order.id} ரத்து & Refund புதுப்பிப்பு",
+                    message,
+                )
+                create_and_send_notification(
+                    order.customer,
+                    "whatsapp",
+                    f"ஆர்டர் #{order.id} ரத்து & Refund புதுப்பிப்பு",
+                    message,
+                )
+            except Exception as notif_err:
+                print("PAYGLOCAL REFUND NOTIFICATION ERROR:", str(notif_err))
+
+        return JsonResponse(
+            {
+                "success": True,
+                "message": "Refund initiated and order cancelled successfully"
+                if (order and should_cancel_order)
+                else "Refund initiated successfully",
+                "order_id": order.id if order else None,
+                "order_status": order.status if order else None,
+                "payment_id": payment.id,
+                "payment_status": payment.status,
+                "refund_txn_id": refund_txn_id,
+                "refund_type": refund_type,
+                "refund_amount": format(refund_amount, ".2f"),
+                "gateway_status": gateway_status_upper,
+                "gateway_response": response_data,
+            },
+            status=200,
+        )
+
+    except Exception as e:
+        print("PAYGLOCAL REFUND ERROR:", str(e))
+        return JsonResponse(
+            {
+                "success": False,
+                "message": "PayGlocal refund failed",
+                "error_type": type(e).__name__,
+                "error": str(e),
             },
             status=500,
         )

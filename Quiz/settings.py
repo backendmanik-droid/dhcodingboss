@@ -376,7 +376,9 @@ DEFAULT_FROM_EMAIL = "info.codingboss@gmail.com"
 
 EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
 
-EMAIL_HOST = "smtp.zoho.com"
+EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
+
+EMAIL_HOST = "smtp.zoho.in"
 EMAIL_PORT = 587
 
 EMAIL_USE_TLS = True
@@ -406,7 +408,7 @@ SMS_PASSWORD = "Dharani123"
 SMS_SENDER_ID = "DHHERB"
 
 SMS_TEMPLATE_ID = "6990f1b1-6a28-4cb4-a8ed-35a450a6b59d"
-SMS_OTP_EXPIRY_MINUTES = 30
+SMS_OTP_EXPIRY_MINUTES = 5
 
 # TWILIO_ACCOUNT_SID = config("TWILIO_ACCOUNT_SID", default="")
 # TWILIO_AUTH_TOKEN = config("TWILIO_AUTH_TOKEN", default="")

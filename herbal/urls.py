@@ -225,6 +225,8 @@ urlpatterns = [
 
     path("payglocal/status/", payglocal_status, name="payglocal_status"),
 
+    path("payglocal/refund/", payglocal_refund, name="payglocal_refund"),
+
     # PayGlocal Checkin API
     path("payglocal/checkin/", payglocal_checkin, name="payglocal_checkin"),
 

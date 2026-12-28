@@ -113,27 +113,37 @@ def get_payglocal_status(gid):
     except requests.exceptions.RequestException as e:
         raise Exception(f"PayGlocal status request failed: {str(e)}")
 
-def refund_payglocal_payment(gid, merchant_txn_id, amount):
+def refund_payglocal_payment(gid, merchant_txn_id, amount=None, refund_type="F", merchant_unique_id=None):
     if not gid or not merchant_txn_id:
         raise ValueError("PayGlocal GID and merchant_txn_id are required")
+    refund_type = str(refund_type or "F").upper()
+    if refund_type not in ("F", "P"):
+        raise ValueError("refund_type must be 'F' (full) or 'P' (partial)")
+
     base_url = settings.PAYGLOCAL_BASE_URL.rstrip("/")
     url = base_url + f"/gl/v1/payments/{gid}/refund"
-    
+
     payload = {
-        "merchantTxnId": merchant_txn_id,
-        "paymentData": {"totalAmount": str(amount)},
+        "merchantTxnId": str(merchant_txn_id),
+        "refundType": refund_type,
     }
+    if merchant_unique_id:
+        payload["merchantUniqueId"] = str(merchant_unique_id)
+    if refund_type == "P":
+        if amount is None:
+            raise ValueError("amount is required for partial refund")
+        payload["paymentData"] = {"totalAmount": str(amount)}
+
     payload_str = json.dumps(payload)
     jwe_token = create_jwe_token(payload_str)
     jws_token = create_jws_token(jwe_token, is_encrypted=True)
-    print(jwe_token,"jwe")
     headers = {
         "Accept": "application/json",
         "Content-Type": "text/plain",
         "User-Agent": "PostmanRuntime/7.28.4",
         "x-gl-token-external": jws_token,
     }
-    
+
     try:
         response = requests.post(url, headers=headers, data=jwe_token, timeout=30)
         return response
