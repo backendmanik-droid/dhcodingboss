@@ -15798,7 +15798,7 @@ def payglocal_refund(request):
             merchant_txn_id=refund_txn_id,
             amount=format(refund_amount, ".2f"),
             refund_type=refund_type,
-            merchant_unique_id=str(order.id if order else payment.id),
+            merchant_unique_id=f"ORDER-{order.id if order else payment.id}",
         )
         response_data = get_payglocal_response(response)
 
