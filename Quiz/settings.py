@@ -697,10 +697,10 @@ from pathlib import Path
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 
-PAYGLOCAL_PRIVATE_KEY_PATH = BASE_DIR / "herbal" / "payglocal" / "merchant_private.pem"
+PAYGLOCAL_PRIVATE_KEY_PATH = BASE_DIR / "herbal" / "payglocal" / "Merchant_Privatekey_New.pem"
 PAYGLOCAL_PUBLIC_KEY_PATH = BASE_DIR / "herbal" / "payglocal" / "payglocal_public.pem"
 
 PAYGLOCAL_MERCHANT_ID = "ptplarumugam4099"
 PAYGLOCAL_PUBLIC_KEY_ID = "8cc91c8d-8030-4660-a9c7-33de886fb495"
-PAYGLOCAL_PRIVATE_KEY_ID = "kId-jMkIcUq5AhQQIbC4"
+PAYGLOCAL_PRIVATE_KEY_ID = "kId-cP9cMapUpVHWBztB"
 PAYGLOCAL_BASE_URL = "https://api.prod.payglocal.in"
