@@ -697,7 +697,7 @@ from pathlib import Path
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 
-PAYGLOCAL_PRIVATE_KEY_PATH = BASE_DIR / "herbal" / "payglocal" / "Merchant_Privatekey_New.pem"
+PAYGLOCAL_PRIVATE_KEY_PATH = BASE_DIR / "herbal" / "payglocal" / "merchant_privatekey_new.pem"
 PAYGLOCAL_PUBLIC_KEY_PATH = BASE_DIR / "herbal" / "payglocal" / "payglocal_public.pem"
 
 PAYGLOCAL_MERCHANT_ID = "ptplarumugam4099"
