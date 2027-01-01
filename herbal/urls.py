@@ -2,9 +2,7 @@ from django.urls import path
 from .views import *
 from .crm_views import *
 from .payglocal_checkin import payglocal_checkin
-
 urlpatterns = [
- 
     path('dashboard/', dashboard_view),
     # path('cart-report/', crm_cart_report),
     path('wishlist-report/', crm_wishlist_report),
@@ -209,6 +207,9 @@ urlpatterns = [
 
     # Check Paytm payment status
     path("paytm/status/",paytm_status,name="paytm_status"),
+
+    # Check & sync Paytm payment status by transaction/order/payment ID
+    path("paytm/checkin/",paytm_checkin,name="paytm_checkin"),
 
     # Refund
     path("paytm/refund/",paytm_refund,name="paytm_refund"),

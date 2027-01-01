@@ -941,6 +941,7 @@ def user_login(request):
                 "message": "OTP sent successfully",
                 "user_id": user.id,
                 "mobile": user.mobile
+                # "otp": otp
             })
 
         # =====================================================
@@ -1036,6 +1037,7 @@ def user_login(request):
                 "is_new_user": True,
                 "message": "OTP sent successfully",
                 "mobile": mobile
+                # "otp": otp
             })
 
     except Exception as e:
@@ -10450,14 +10452,22 @@ def create_paytm_order(request):
             )
 
             if not txn_token:
-
+                failed_payment = Payment.objects.create(
+                    order=order,
+                    customer=customer,
+                    amount=amount,
+                    payment_gateway="paytm",
+                    gateway_order_id=paytm_order_id,
+                    paytm_order_id=paytm_order_id,
+                    status="failed",
+                    gateway_response=response_data,
+                )
                 return JsonResponse({
-
                     "success": False,
-
-                    "message":
-                        "Paytm txnToken not received"
-
+                    "message": "Paytm txnToken not received",
+                    "order_id": order.id,
+                    "payment_id": failed_payment.id,
+                    "paytm_order_id": paytm_order_id,
                 }, status=502)
 
             # =============================================
@@ -10530,12 +10540,32 @@ def create_paytm_order(request):
         # PAYTM FAILED
         # =================================================
 
+        failed_payment = Payment.objects.create(
+            order=order,
+            customer=customer,
+            amount=amount,
+            payment_gateway="paytm",
+            gateway_order_id=paytm_order_id,
+            paytm_order_id=paytm_order_id,
+            status="failed",
+            gateway_response=response_data,
+        )
+
         return JsonResponse({
 
             "success": False,
 
             "message":
                 "Paytm transaction initialization failed",
+
+            "order_id":
+                order.id,
+
+            "payment_id":
+                failed_payment.id,
+
+            "paytm_order_id":
+                paytm_order_id,
 
             "result_code":
                 result_info.get(
@@ -11764,44 +11794,20 @@ def paytm_callback(request):
                     print("ORDER WHATSAPP ERROR in paytm_callback:", str(werr))
 
             # =============================================
-            # SHOW SUCCESS PAGE
-            #
-            # NO REDIRECT HERE
+            # REDIRECT TO DHARANIHERBBALS.IN
             # =============================================
 
-            return render(
-                request,
-                "payment/payment_result.html",
-                {
-                    "status": "success",
+            from django.http import HttpResponseRedirect
+            from urllib.parse import urlencode
 
-                    "message":
-                        "Your payment has been completed successfully.",
-
-                    "payment": payment,
-
-                    "order": order,
-
-                    "paytm_order_id":
-                        paytm_order_id,
-
-                    "transaction_id":
-                        txn_id,
-
-                    "payment_mode":
-                        payment_mode,
-
-                    "amount":
-                        payment.amount,
-
-                    "result_code":
-                        result_code,
-
-                    "result_message":
-                        result_message,
-                },
-                status=200,
-            )
+            params = urlencode({
+                "order_status": "success",
+                "order_id": order.id if order else "",
+                "payment_id": payment.id,
+                "paytm_order_id": paytm_order_id or "",
+                "transaction_id": txn_id or "",
+            })
+            return HttpResponseRedirect(f"https://dharaniherbbals.in/checkout?{params}")
 
         # =================================================
         # PAYMENT FAILED
@@ -11816,45 +11822,20 @@ def paytm_callback(request):
             payment.order.save(update_fields=["status"])
 
         # =================================================
-        # SHOW FAILED PAGE
-        #
-        # NO REDIRECT HERE
+        # REDIRECT TO DHARANIHERBBALS.IN
         # =================================================
 
-        return render(
-            request,
-            "payment/payment_result.html",
-            {
-                "status": "failed",
+        from django.http import HttpResponseRedirect
+        from urllib.parse import urlencode
 
-                "message":
-                    result_message
-                    or "Your payment could not be completed.",
-
-                "payment": payment,
-
-                "order": payment.order,
-
-                "paytm_order_id":
-                    paytm_order_id,
-
-                "transaction_id":
-                    txn_id,
-
-                "payment_mode":
-                    payment_mode,
-
-                "amount":
-                    payment.amount,
-
-                "result_code":
-                    result_code,
-
-                "result_message":
-                    result_message,
-            },
-            status=200,
-        )
+        params = urlencode({
+            "order_status": "failed",
+            "order_id": payment.order.id if payment.order else "",
+            "payment_id": payment.id,
+            "paytm_order_id": paytm_order_id or "",
+            "transaction_id": txn_id or "",
+        })
+        return HttpResponseRedirect(f"https://dharaniherbbals.in/checkout?{params}")
 
     # =====================================================
     # GENERAL ERROR
@@ -11959,9 +11940,15 @@ def paytm_status(request):
         print("PAYLOAD:", json.dumps(payload, indent=4))
         print("========================================")
 
+        payload_str = json.dumps(
+            payload,
+            separators=(",", ":"),
+            ensure_ascii=False
+        )
+
         response = requests.post(
             status_url,
-            json=payload,
+            data=payload_str,
             headers={
                 "Content-Type": "application/json"
             },
@@ -11992,12 +11979,16 @@ def paytm_status(request):
 
             payment.gateway_response = response_data
 
-            result_status = (
-                response_data
-                .get("body", {})
-                .get("resultInfo", {})
-                .get("resultStatus")
-            )
+            resp_body = response_data.get("body", {})
+            result_status = resp_body.get("resultInfo", {}).get("resultStatus")
+            resp_txn_id = resp_body.get("txnId")
+            payment_mode = resp_body.get("paymentMode")
+
+            if resp_txn_id:
+                payment.paytm_txn_id = resp_txn_id
+                payment.gateway_transaction_id = resp_txn_id
+            if payment_mode:
+                payment.payment_mode = payment_mode
 
             if result_status == "TXN_SUCCESS":
 
@@ -12015,6 +12006,12 @@ def paytm_status(request):
                 payment.status = "pending"
 
             payment.save()
+
+            if payment.status == "success" and payment.order:
+                order = payment.order
+                if order.status != "confirmed":
+                    order.status = "confirmed"
+                    order.save(update_fields=["status"])
 
         except Payment.DoesNotExist:
 
@@ -12056,6 +12053,137 @@ def paytm_status(request):
             "success": False,
             "message": "Paytm status check failed",
             "error": str(e)
+        }, status=500)
+
+
+@csrf_exempt
+def paytm_checkin(request):
+    """Check Paytm transaction status by transaction/order/payment ID and sync Payment & Order."""
+    if request.method != "POST":
+        return JsonResponse({"success": False, "message": "POST method required"}, status=405)
+
+    try:
+        try:
+            body = json.loads(request.body) if request.body else {}
+        except ValueError:
+            body = request.POST.dict()
+
+        payment_id = body.get("payment_id")
+        txn_id = (
+            body.get("gateway_transaction_id")
+            or body.get("paytm_txn_id")
+            or body.get("txn_id")
+            or body.get("transaction_id")
+        )
+        paytm_order_id = body.get("gateway_order_id") or body.get("paytm_order_id")
+        order_id = body.get("order_id")
+
+        payment = None
+        if payment_id:
+            payment = Payment.objects.filter(id=payment_id).first()
+        if not payment and txn_id:
+            payment = (
+                Payment.objects.filter(gateway_transaction_id=txn_id).first()
+                or Payment.objects.filter(paytm_txn_id=txn_id).first()
+            )
+        if not payment and paytm_order_id:
+            payment = Payment.objects.filter(gateway_order_id=paytm_order_id).order_by("-created_at").first()
+        if not payment and order_id:
+            payment = Payment.objects.filter(order_id=order_id).order_by("-created_at").first()
+
+        if not payment and not paytm_order_id:
+            return JsonResponse({"success": False, "message": "Payment not found"}, status=404)
+
+        if payment and not paytm_order_id:
+            paytm_order_id = payment.gateway_order_id
+
+        if not paytm_order_id:
+            return JsonResponse({
+                "success": False,
+                "message": "No gateway_order_id (paytm_order_id) found for this payment"
+            }, status=400)
+
+        config = get_paytm_config()
+        merchant_key = config["MERCHANT_KEY"]
+        if not merchant_key:
+            return JsonResponse({"success": False, "message": "PAYTM_MERCHANT_KEY is missing"}, status=500)
+
+        req_body = {"mid": config["MID"], "orderId": paytm_order_id}
+        body_string = json.dumps(req_body, separators=(",", ":"), ensure_ascii=False)
+        signature = PaytmChecksum.generateSignature(body_string, merchant_key)
+
+        payload = {"body": req_body, "head": {"signature": signature}}
+        payload_str = json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
+        status_url = config.get("STATUS_URL") or "https://securegw.paytm.in/v3/order/status"
+
+        response = requests.post(
+            status_url,
+            data=payload_str,
+            headers={"Content-Type": "application/json"},
+            timeout=60,
+        )
+
+        try:
+            response_data = response.json()
+        except ValueError:
+            return JsonResponse({
+                "success": False,
+                "message": "Invalid response from Paytm",
+                "response": response.text,
+            }, status=502)
+
+        resp_body = response_data.get("body", {})
+        result_status = resp_body.get("resultInfo", {}).get("resultStatus")
+        resp_txn_id = resp_body.get("txnId")
+        payment_mode = resp_body.get("paymentMode")
+
+        if payment:
+            payment.gateway_response = response_data
+            if resp_txn_id:
+                payment.paytm_txn_id = resp_txn_id
+                payment.gateway_transaction_id = resp_txn_id
+            if payment_mode:
+                payment.payment_mode = payment_mode
+
+            if result_status == "TXN_SUCCESS":
+                payment.status = "success"
+            elif result_status in ["TXN_FAILURE", "F"]:
+                payment.status = "failed"
+            else:
+                payment.status = "pending"
+
+            payment.save()
+
+            if payment.status == "success" and payment.order:
+                order = payment.order
+                if order.status != "confirmed":
+                    order.status = "confirmed"
+                    order.save(update_fields=["status"])
+
+        return JsonResponse({
+            "success": True,
+            "message": "Paytm payment status checked and updated successfully",
+            "payment_id": payment.id if payment else None,
+            "paytm_order_id": paytm_order_id,
+            "gateway_transaction_id": payment.gateway_transaction_id if payment else resp_txn_id,
+            "status": payment.status if payment else None,
+            "gateway_status": result_status,
+            "data": response_data,
+        })
+
+    except requests.RequestException as e:
+        traceback.print_exc()
+        return JsonResponse({
+            "success": False,
+            "message": "Unable to connect to Paytm",
+            "error": str(e),
+        }, status=502)
+    except Exception as e:
+        traceback.print_exc()
+        return JsonResponse({
+            "success": False,
+            "message": "Paytm checkin failed",
+            "error": str(e),
         }, status=500)
 
 
